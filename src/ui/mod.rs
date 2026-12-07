@@ -1,10 +1,11 @@
+pub mod icons;
 pub mod layout;
 pub mod screens;
 pub mod theme;
 pub mod widgets;
 
-use ratatui::Frame;
-use ratatui::widgets::Block;
+use crate::tui::Block;
+use crate::tui::Frame;
 
 use crate::app::{App, View};
 use crate::ui::theme::Theme;
@@ -20,9 +21,9 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     if frame.area().width < 16 || frame.area().height < 5 {
         frame.render_widget(Block::default().style(theme.base()), frame.area());
         frame.render_widget(
-            ratatui::widgets::Paragraph::new("Terminal too small — resize to at least 16×5.")
+            crate::tui::Paragraph::new("Terminal too small — resize to at least 16×5.")
                 .style(theme.base())
-                .alignment(ratatui::layout::Alignment::Center),
+                .alignment(crate::tui::Alignment::Center),
             frame.area(),
         );
         return;
@@ -42,7 +43,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     };
 
     if root.top.height > 0 {
-        widgets::top_bar::render(
+        let (right_width, show_help) = widgets::top_bar::render(
             frame,
             root.top,
             &title,
@@ -53,7 +54,15 @@ pub fn render(frame: &mut Frame, app: &mut App) {
                 .map(|status| status.label()),
             loading,
             spinner,
+            app.account_label.as_deref(),
             &theme,
+        );
+        widgets::top_bar::register_hits(
+            root.top,
+            right_width,
+            show_help,
+            app.account_label.as_deref(),
+            &mut app.hit_map,
         );
     }
 
@@ -131,17 +140,16 @@ pub fn render(frame: &mut Frame, app: &mut App) {
             app.focus,
             app.modal.as_ref(),
             &theme,
+            &mut app.hit_map,
+            app.hover.as_ref(),
         );
     }
 
     if let Some(modal) = &app.modal {
         // Keep the top bar and status hints, but remove the noisy feed behind
         // the modal. Search/help/sort then read as a single focused surface.
-        frame.render_widget(ratatui::widgets::Clear, root.body);
-        frame.render_widget(
-            ratatui::widgets::Block::default().style(theme.base()),
-            root.body,
-        );
+        frame.render_widget(crate::tui::Clear, root.body);
+        frame.render_widget(crate::tui::Block::default().style(theme.base()), root.body);
         screens::overlays::render_modal(
             frame,
             frame.area(),
@@ -158,6 +166,8 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         );
     }
 
+    paint_hover(frame, app, &theme);
+
     // Notifications must be the last visual layer: modal actions such as
     // "Test now", filter changes and image-protocol switches need visible
     // success/error feedback.
@@ -172,4 +182,79 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         }
     };
     screens::overlays::render_notifications(frame, notification_area, &app.notifications, &theme);
+
+    if let Some(menu) = &app.context_menu {
+        widgets::context_menu::render(frame, menu, &theme, &mut app.hit_map);
+    }
+
+    if let (Some(panel), Some(store)) = (&app.accounts_panel, &app.accounts) {
+        widgets::accounts_panel::render(
+            frame,
+            panel,
+            store.list(),
+            store.active_id(),
+            spinner_char(app.spinner),
+            &theme,
+            &mut app.hit_map,
+        );
+    }
+}
+
+/// Light up whatever the mouse is over. Runs after everything else is drawn
+/// (but before notifications), so it can work from the hit map alone instead
+/// of threading a hover flag through every widget.
+fn paint_hover(frame: &mut Frame, app: &App, theme: &Theme) {
+    use crate::app::hit::HitTarget;
+    let Some(hover) = &app.hover else {
+        return;
+    };
+    // The last matching area is the one on top, the same rule clicks use.
+    let Some(rect) = app
+        .hit_map
+        .iter()
+        .filter(|area| &area.target == hover)
+        .map(|area| area.rect)
+        .last()
+    else {
+        return;
+    };
+    let buf = frame.buffer_mut();
+    match hover {
+        HitTarget::FeedPost(_) => {
+            // Cards keep their body; only the frame lights up.
+            if rect.width < 2 || rect.height == 0 {
+                return;
+            }
+            let accent = crate::tui::Style::default().fg(theme.accent_soft);
+            let mut edge = Vec::new();
+            for x in rect.left()..rect.right() {
+                edge.push((x, rect.top()));
+                edge.push((x, rect.bottom().saturating_sub(1)));
+            }
+            for y in rect.top()..rect.bottom() {
+                edge.push((rect.left(), y));
+                edge.push((rect.right().saturating_sub(1), y));
+            }
+            for (x, y) in edge {
+                if is_border(buf, x, y) {
+                    buf.set_style(crate::tui::Rect::new(x, y, 1, 1), accent);
+                }
+            }
+        }
+        // The status-bar hints draw their own hover state.
+        HitTarget::Key(_) => {}
+        _ if rect.height <= 3 => {
+            buf.set_style(rect, crate::tui::Style::default().bg(theme.elevated));
+        }
+        _ => {}
+    }
+}
+
+fn is_border(buf: &crate::tui::Buffer, x: u16, y: u16) -> bool {
+    buf.cell((x, y)).is_some_and(|cell| {
+        matches!(
+            cell.symbol(),
+            "─" | "│" | "╭" | "╮" | "╰" | "╯" | "┌" | "┐" | "└" | "┘" | "━" | "┃"
+        )
+    })
 }

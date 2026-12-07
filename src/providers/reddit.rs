@@ -109,7 +109,7 @@ impl RedditProvider {
             || (config.client_secret.trim().is_empty() && !installed_app)
         {
             return Err(ProviderError::AuthRequired(
-                "Set REDDTTY_REDDIT_CLIENT_ID and REDDTTY_REDDIT_CLIENT_SECRET, or add them to the config file.".into(),
+                "Set REDDTTYTUI_REDDIT_CLIENT_ID and REDDTTYTUI_REDDIT_CLIENT_SECRET, or add them to the config file.".into(),
             ));
         }
         if !config

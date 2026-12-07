@@ -9,7 +9,9 @@ use crate::utils::text::normalize_subreddit;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
+    /// hqtui's own dark palette, the house look.
     #[default]
+    Hq,
     Dark,
     Light,
     #[serde(alias = "catppuccin-latte", alias = "catppuccin_latte")]
@@ -24,10 +26,17 @@ pub enum ThemeMode {
     HighContrast,
     #[serde(alias = "mono", alias = "monochrome")]
     Mono,
+    Dracula,
+    Nord,
+    #[serde(alias = "tokyo-night", alias = "tokyo_night")]
+    TokyoNight,
+    Gruvbox,
+    Matrix,
 }
 
 impl ThemeMode {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 14] = [
+        Self::Hq,
         Self::Dark,
         Self::Light,
         Self::Latte,
@@ -36,10 +45,16 @@ impl ThemeMode {
         Self::Mocha,
         Self::HighContrast,
         Self::Mono,
+        Self::Dracula,
+        Self::Nord,
+        Self::TokyoNight,
+        Self::Gruvbox,
+        Self::Matrix,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Hq => "HQ",
             Self::Dark => "dark",
             Self::Light => "light",
             Self::Latte => "Catppuccin Latte",
@@ -48,6 +63,11 @@ impl ThemeMode {
             Self::Mocha => "Catppuccin Mocha",
             Self::HighContrast => "High contrast",
             Self::Mono => "Monochrome",
+            Self::Dracula => "Dracula",
+            Self::Nord => "Nord",
+            Self::TokyoNight => "Tokyo Night",
+            Self::Gruvbox => "Gruvbox",
+            Self::Matrix => "Matrix",
         }
     }
 
@@ -123,7 +143,7 @@ pub struct GeneralSettings {
 impl Default for GeneralSettings {
     fn default() -> Self {
         Self {
-            theme: ThemeMode::Dark,
+            theme: ThemeMode::Hq,
             default_feed: "home".into(),
             default_sort: "best".into(),
             show_sidebar: true,
@@ -420,7 +440,7 @@ fn normalize_migrated_user_agent(path: &Path) {
 
 fn normalize_legacy_user_agent(value: &str) -> String {
     value
-        .replace("THREADLINE", "REDDTTY")
+        .replace("THREADLINE", "REDDTTYTUI")
         .replace("Threadline", "ReddTTYtui")
         .replace("threadline", "reddttytui")
 }
@@ -827,7 +847,7 @@ impl Settings {
 
     /// Resolve Reddit credentials, preferring environment variables.
     ///
-    /// `REDDTTY_*` wins over the legacy `THREADLINE_*` names, which are kept
+    /// `REDDTTYTUI_*` wins over the legacy `REDDTTY_*` and `THREADLINE_*` names, which are kept
     /// only for migration compatibility. Values are never logged.
     pub fn reddit_credentials(&self) -> Option<RedditCredentials> {
         self.reddit_credentials_with(|key| std::env::var(key).ok())
@@ -841,7 +861,9 @@ impl Settings {
             return None;
         }
         let clean = |value: Option<String>| value.filter(|v| !v.trim().is_empty());
-        clean(env(&format!("REDDTTY_{key}"))).or_else(|| clean(env(&format!("THREADLINE_{key}"))))
+        clean(env(&format!("REDDTTYTUI_{key}")))
+            .or_else(|| clean(env(&format!("REDDTTY_{key}"))))
+            .or_else(|| clean(env(&format!("THREADLINE_{key}"))))
     }
 
     fn reddit_credentials_with<F>(&self, env: F) -> Option<RedditCredentials>
@@ -957,7 +979,7 @@ mod tests {
     #[test]
     fn defaults_are_sane() {
         let s = Settings::default();
-        assert_eq!(s.general.theme, ThemeMode::Dark);
+        assert_eq!(s.general.theme, ThemeMode::Hq);
         assert_eq!(s.images.max_cache_mb, 128);
         assert!(!s.content.show_nsfw);
         assert!(s.content.hide_spoilers);
@@ -988,7 +1010,7 @@ max_cache_mb = 32
         let path = dir.join("broken.toml");
         std::fs::write(&path, "this is not toml [[[").unwrap();
         let (settings, warnings) = Settings::load(&path);
-        assert_eq!(settings.general.theme, ThemeMode::Dark);
+        assert_eq!(settings.general.theme, ThemeMode::Hq);
         assert!(!warnings.is_empty());
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
@@ -1295,8 +1317,8 @@ theme = "light"
         let settings = Settings::default();
         let credentials = settings
             .reddit_credentials_with(|key| match key {
-                "REDDTTY_REDDIT_CLIENT_ID" => Some("new-id".into()),
-                "REDDTTY_REDDIT_CLIENT_SECRET" => Some("new-secret".into()),
+                "REDDTTYTUI_REDDIT_CLIENT_ID" => Some("new-id".into()),
+                "REDDTTYTUI_REDDIT_CLIENT_SECRET" => Some("new-secret".into()),
                 "THREADLINE_REDDIT_CLIENT_ID" => Some("old-id".into()),
                 "THREADLINE_REDDIT_CLIENT_SECRET" => Some("old-secret".into()),
                 "THREADLINE_REDDIT_USER_AGENT" => Some("threadline/old (contact: x)".into()),
@@ -1352,7 +1374,10 @@ theme = "light"
         assert_eq!(ThemeMode::Dark.toggle(), ThemeMode::Light);
         assert_eq!(ThemeMode::Light.next(), ThemeMode::Latte);
         assert_eq!(ThemeMode::Mocha.next(), ThemeMode::HighContrast);
-        assert_eq!(ThemeMode::Mono.next(), ThemeMode::Dark);
+        assert_eq!(ThemeMode::Mono.next(), ThemeMode::Dracula);
+        assert_eq!(ThemeMode::Matrix.next(), ThemeMode::Hq);
+        assert_eq!(ThemeMode::Hq.next(), ThemeMode::Dark);
+        assert_eq!(ThemeMode::default(), ThemeMode::Hq);
         assert_eq!(ThemeMode::Latte.label(), "Catppuccin Latte");
         #[derive(serde::Deserialize)]
         struct Holder {

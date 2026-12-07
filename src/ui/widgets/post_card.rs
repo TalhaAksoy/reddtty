@@ -1,11 +1,11 @@
 //! Post card: the primary visual unit of the feed.
 
-use ratatui::Frame;
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph, Widget, Wrap};
+use crate::tui::Buffer;
+use crate::tui::Frame;
+use crate::tui::Rect;
+use crate::tui::{Block, BorderType, Borders, Padding, Paragraph, Widget, Wrap};
+use crate::tui::{Line, Span};
+use crate::tui::{Modifier, Style};
 
 use crate::config::Settings;
 use crate::media::renderer::{ImageManager, ImageStatus};
@@ -291,7 +291,7 @@ pub fn render_buffer(
             if marker_width < inner.width {
                 buffer.render_widget(
                     Paragraph::new(text)
-                        .alignment(ratatui::layout::Alignment::Right)
+                        .alignment(crate::tui::Alignment::Right)
                         .style(Style::default().fg(if bookmarked {
                             theme.warning
                         } else {
@@ -430,7 +430,11 @@ pub fn render_buffer(
         ),
         Span::styled("   ", Style::default()),
         Span::styled(
-            format!("◍ {}", format_count(post.num_comments as i64)),
+            format!(
+                "{} {}",
+                crate::ui::icons::comments(),
+                format_count(post.num_comments as i64)
+            ),
             Style::default().fg(theme.text_dim),
         ),
         Span::styled("   ", Style::default()),
@@ -457,7 +461,7 @@ pub fn render_buffer(
     );
     if right_width > 0 {
         buffer.render_widget(
-            Paragraph::new(right).alignment(ratatui::layout::Alignment::Right),
+            Paragraph::new(right).alignment(crate::tui::Alignment::Right),
             Rect::new(footer.x + left_width + 1, footer.y, right_width, 1),
         );
     }
@@ -528,7 +532,7 @@ fn render_preview(
     if !images.enabled() {
         buffer.render_widget(
             Paragraph::new("images disabled")
-                .alignment(ratatui::layout::Alignment::Center)
+                .alignment(crate::tui::Alignment::Center)
                 .style(Style::default().fg(theme.muted).bg(theme.surface_alt)),
             area,
         );
@@ -545,7 +549,7 @@ fn render_preview(
             let y = area.y + area.height.saturating_sub(h) / 2;
             let target = Rect::new(x, y, w, h);
             buffer.render_widget(
-                ratatui_image::Image::new(protocol).allow_clipping(true),
+                crate::media::Image::new(protocol).allow_clipping(true),
                 target,
             );
         }
@@ -553,7 +557,7 @@ fn render_preview(
             let text = format!("{}  loading image…", crate::ui::spinner_char(spinner));
             buffer.render_widget(
                 Paragraph::new(text)
-                    .alignment(ratatui::layout::Alignment::Center)
+                    .alignment(crate::tui::Alignment::Center)
                     .style(Style::default().fg(theme.muted).bg(theme.surface_alt)),
                 area,
             );
@@ -565,7 +569,7 @@ fn render_preview(
             );
             buffer.render_widget(
                 Paragraph::new(message)
-                    .alignment(ratatui::layout::Alignment::Center)
+                    .alignment(crate::tui::Alignment::Center)
                     .style(Style::default().fg(theme.danger).bg(theme.surface_alt)),
                 area,
             );
@@ -573,7 +577,7 @@ fn render_preview(
         ImageStatus::Disabled => {
             buffer.render_widget(
                 Paragraph::new("images unavailable")
-                    .alignment(ratatui::layout::Alignment::Center)
+                    .alignment(crate::tui::Alignment::Center)
                     .style(Style::default().fg(theme.muted).bg(theme.surface_alt)),
                 area,
             );

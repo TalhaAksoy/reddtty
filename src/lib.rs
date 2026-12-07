@@ -17,5 +17,6 @@ pub mod persistence;
 pub mod providers;
 pub mod server;
 pub mod service;
+pub mod tui;
 pub mod ui;
 pub mod utils;

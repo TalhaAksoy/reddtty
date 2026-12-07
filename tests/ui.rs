@@ -1,20 +1,19 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
-use ratatui_image::picker::Picker;
 use reddttytui::app::gallery::GalleryView;
 use reddttytui::app::post::PostView;
 use reddttytui::app::{App, Focus, View};
 use reddttytui::config::Settings;
 use reddttytui::event::ViewId;
 use reddttytui::media::ImageManager;
+use reddttytui::media::ImageMode;
 use reddttytui::models::{
     Comment, CommentSort, FeedRequest, FeedSort, FeedSpec, Post, Subreddit, TopRange,
 };
 use reddttytui::providers::ContentProvider;
 use reddttytui::providers::demo::DemoProvider;
+use reddttytui::tui::TestTerminal;
 use reddttytui::ui;
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -56,7 +55,7 @@ async fn app_with_posts(width: u16, height: u16) -> (App, Arc<DemoProvider>, Vec
     let (provider, posts) = demo().await;
     let (tx, _rx) = unbounded_channel();
     let settings = settings();
-    let images = ImageManager::new(Picker::halfblocks(), &settings, tx.clone());
+    let images = ImageManager::new(ImageMode::HalfBlocks, &settings, tx.clone());
     let config = test_config_path();
     let mut app = App::new(
         provider.clone(),
@@ -80,22 +79,21 @@ async fn app_with_posts(width: u16, height: u16) -> (App, Arc<DemoProvider>, Vec
     (app, provider, posts)
 }
 
-fn draw(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
-    let backend = TestBackend::new(width, height);
-    let mut terminal = Terminal::new(backend).unwrap();
+fn draw(app: &mut App, width: u16, height: u16) -> TestTerminal {
+    let mut terminal = TestTerminal::new(width, height);
     terminal
         .draw(|frame| ui::render(frame, app))
         .expect("render must not fail");
     terminal
 }
 
-fn screen(terminal: &Terminal<TestBackend>) -> String {
-    let buffer = terminal.backend().buffer();
+fn screen(terminal: &TestTerminal) -> String {
+    let buffer = terminal.buffer();
     let area = buffer.area;
     let mut out = String::new();
     for y in 0..area.height {
         for x in 0..area.width {
-            out.push_str(buffer[(x, y)].symbol());
+            out.push_str(buffer.cell((x, y)).unwrap().symbol());
         }
         out.push('\n');
     }
@@ -107,17 +105,17 @@ async fn no_color_mode_emits_no_explicit_rgb_colors() {
     let (mut app, _provider, _posts) = app_with_posts(100, 30).await;
     app.no_color = true;
     let terminal = draw(&mut app, 100, 30);
-    let buffer = terminal.backend().buffer();
+    let buffer = terminal.buffer();
     for y in 0..buffer.area.height {
         for x in 0..buffer.area.width {
-            let cell = &buffer[(x, y)];
+            let cell = &buffer.cell((x, y)).unwrap();
             assert!(
-                !matches!(cell.fg, ratatui::style::Color::Rgb(..)),
+                !matches!(cell.fg, reddttytui::tui::Color::Rgb(..)),
                 "explicit RGB foreground at {x},{y}: {:?}",
                 cell.fg
             );
             assert!(
-                !matches!(cell.bg, ratatui::style::Color::Rgb(..)),
+                !matches!(cell.bg, reddttytui::tui::Color::Rgb(..)),
                 "explicit RGB background at {x},{y}: {:?}",
                 cell.bg
             );
@@ -141,7 +139,7 @@ async fn renders_across_terminal_sizes() {
         app.prepare();
         let terminal = draw(&mut app, w, h);
         let text = screen(&terminal);
-        assert!(text.contains("REDDTTY"), "missing brand at {w}x{h}");
+        assert!(text.contains("REDDTTYTUI"), "missing brand at {w}x{h}");
         if w >= 40 {
             assert!(
                 text.contains("Home"),
@@ -194,7 +192,7 @@ async fn post_detail_renders_post_and_nested_comments() {
 
     let (tx, _rx) = unbounded_channel();
     let settings = settings();
-    let images = ImageManager::new(Picker::halfblocks(), &settings, tx.clone());
+    let images = ImageManager::new(ImageMode::HalfBlocks, &settings, tx.clone());
     let mut app = App::new(
         provider.clone(),
         settings,
@@ -234,7 +232,7 @@ async fn op_only_mode_is_visible_in_the_comments_header() {
         .unwrap();
     let (tx, _rx) = unbounded_channel();
     let settings = settings();
-    let images = ImageManager::new(Picker::halfblocks(), &settings, tx.clone());
+    let images = ImageManager::new(ImageMode::HalfBlocks, &settings, tx.clone());
     let mut app = App::new(
         provider.clone(),
         settings,
@@ -273,7 +271,7 @@ async fn gallery_renders_position_and_controls() {
         .expect("demo data should contain a gallery");
     let (tx, _rx) = unbounded_channel();
     let settings = settings();
-    let images = ImageManager::new(Picker::halfblocks(), &settings, tx.clone());
+    let images = ImageManager::new(ImageMode::HalfBlocks, &settings, tx.clone());
     let mut app = App::new(
         Arc::new(DemoProvider::new(&Settings::cache_dir())),
         settings,
@@ -321,9 +319,9 @@ async fn help_is_categorised_and_scrolls_to_later_sections() {
         "scrolling must be discoverable: {text}"
     );
 
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::End,
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::End,
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     let terminal = draw(&mut app, 140, 40);
     let text = screen(&terminal);
@@ -340,23 +338,23 @@ async fn help_is_categorised_and_scrolls_to_later_sections() {
 async fn help_search_filters_shortcuts() {
     let (mut app, _provider, _posts) = app_with_posts(120, 36).await;
     app.open_help();
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char('/'),
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Char('/'),
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     for c in "zoom".chars() {
-        app.handle_key(crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Char(c),
-            crossterm::event::KeyModifiers::NONE,
+        app.handle_key(reddttytui::tui::input::KeyEvent::new(
+            reddttytui::tui::input::KeyCode::Char(c),
+            reddttytui::tui::input::KeyModifiers::NONE,
         ));
     }
     let terminal = draw(&mut app, 120, 36);
     let text = screen(&terminal);
     assert!(text.contains("Zoom in / out"), "{text}");
     assert!(!text.contains("Next / previous post"), "{text}");
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Esc,
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Esc,
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     let terminal = draw(&mut app, 120, 36);
     let text = screen(&terminal);
@@ -437,7 +435,7 @@ async fn comments_survive_narrow_render() {
         .unwrap();
     let (tx, _rx) = unbounded_channel();
     let settings = settings();
-    let images = ImageManager::new(Picker::halfblocks(), &settings, tx.clone());
+    let images = ImageManager::new(ImageMode::HalfBlocks, &settings, tx.clone());
     let mut app = App::new(
         provider.clone(),
         settings,
@@ -474,7 +472,7 @@ async fn initial_feed_request_actually_loads_posts() {
     let mut settings = Settings::default();
     settings.images.enabled = false;
     let (tx, mut rx) = unbounded_channel();
-    let images = ImageManager::new(Picker::halfblocks(), &settings, tx.clone());
+    let images = ImageManager::new(ImageMode::HalfBlocks, &settings, tx.clone());
     let mut app = App::new(
         provider,
         settings,
@@ -518,18 +516,24 @@ async fn mouse_click_selects_and_double_click_opens_post() {
         .map(|area| area.rect)
         .expect("second card should be visible");
     let (x, y) = (rect.x + 4, rect.y + 2);
-    app.handle_mouse(crossterm::event::MouseEvent {
-        kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+    app.handle_mouse(reddttytui::tui::input::MouseEvent {
+        kind: reddttytui::tui::input::MouseEventKind::Down(
+            reddttytui::tui::input::MouseButton::Left,
+        ),
         column: x,
         row: y,
-        modifiers: crossterm::event::KeyModifiers::NONE,
+        modifiers: reddttytui::tui::input::KeyModifiers::NONE,
+        clicks: 1,
     });
     assert_eq!(app.current_feed().unwrap().selected, 1);
-    app.handle_mouse(crossterm::event::MouseEvent {
-        kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+    app.handle_mouse(reddttytui::tui::input::MouseEvent {
+        kind: reddttytui::tui::input::MouseEventKind::Down(
+            reddttytui::tui::input::MouseButton::Left,
+        ),
         column: x,
         row: y,
-        modifiers: crossterm::event::KeyModifiers::NONE,
+        modifiers: reddttytui::tui::input::KeyModifiers::NONE,
+        clicks: 1,
     });
     assert_eq!(app.nav.len(), 2, "double click should open the post");
     assert!(matches!(app.current(), Some(View::Post(_))));
@@ -550,11 +554,12 @@ async fn mouse_wheel_scrolls_feed() {
         .expect("feed pane hitbox");
     let before = app.current_feed().unwrap().offset;
     for _ in 0..5 {
-        app.handle_mouse(crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::ScrollDown,
+        app.handle_mouse(reddttytui::tui::input::MouseEvent {
+            kind: reddttytui::tui::input::MouseEventKind::ScrollDown,
             column: pane.x + 5,
             row: pane.y + 5,
-            modifiers: crossterm::event::KeyModifiers::NONE,
+            modifiers: reddttytui::tui::input::KeyModifiers::NONE,
+            clicks: 1,
         });
     }
     let feed = app.current_feed().unwrap();
@@ -574,11 +579,14 @@ async fn mouse_sidebar_click_navigates() {
         })
         .map(|area| area.rect)
         .expect("r/rust sidebar entry");
-    app.handle_mouse(crossterm::event::MouseEvent {
-        kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+    app.handle_mouse(reddttytui::tui::input::MouseEvent {
+        kind: reddttytui::tui::input::MouseEventKind::Down(
+            reddttytui::tui::input::MouseButton::Left,
+        ),
         column: rect.x + 2,
         row: rect.y,
-        modifiers: crossterm::event::KeyModifiers::NONE,
+        modifiers: reddttytui::tui::input::KeyModifiers::NONE,
+        clicks: 1,
     });
     assert!(matches!(
         app.current(),
@@ -596,11 +604,14 @@ async fn mouse_sort_tab_changes_sort() {
         .find(|area| area.target == reddttytui::app::hit::HitTarget::FeedSort(FeedSort::New))
         .map(|area| area.rect)
         .expect("New sort tab");
-    app.handle_mouse(crossterm::event::MouseEvent {
-        kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+    app.handle_mouse(reddttytui::tui::input::MouseEvent {
+        kind: reddttytui::tui::input::MouseEventKind::Down(
+            reddttytui::tui::input::MouseButton::Left,
+        ),
         column: rect.x + 1,
         row: rect.y,
-        modifiers: crossterm::event::KeyModifiers::NONE,
+        modifiers: reddttytui::tui::input::KeyModifiers::NONE,
+        clicks: 1,
     });
     assert_eq!(app.current_feed().unwrap().sort, FeedSort::New);
 }
@@ -610,11 +621,14 @@ async fn mouse_click_outside_modal_closes_it() {
     let (mut app, _provider, _posts) = app_with_posts(100, 30).await;
     app.open_help();
     let _terminal = draw(&mut app, 100, 30);
-    app.handle_mouse(crossterm::event::MouseEvent {
-        kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+    app.handle_mouse(reddttytui::tui::input::MouseEvent {
+        kind: reddttytui::tui::input::MouseEventKind::Down(
+            reddttytui::tui::input::MouseButton::Left,
+        ),
         column: 0,
         row: 0,
-        modifiers: crossterm::event::KeyModifiers::NONE,
+        modifiers: reddttytui::tui::input::KeyModifiers::NONE,
+        clicks: 1,
     });
     assert!(app.modal.is_none());
 }
@@ -629,7 +643,7 @@ async fn mouse_double_click_comment_collapses() {
         .unwrap();
     let (tx, _rx) = unbounded_channel();
     let settings = settings();
-    let images = ImageManager::new(Picker::halfblocks(), &settings, tx.clone());
+    let images = ImageManager::new(ImageMode::HalfBlocks, &settings, tx.clone());
     let mut app = App::new(
         provider,
         settings,
@@ -666,11 +680,14 @@ async fn mouse_double_click_comment_collapses() {
         .expect("comment hitbox");
     let (x, y) = (rect.x + 3, rect.y);
     for _ in 0..2 {
-        app.handle_mouse(crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+        app.handle_mouse(reddttytui::tui::input::MouseEvent {
+            kind: reddttytui::tui::input::MouseEventKind::Down(
+                reddttytui::tui::input::MouseButton::Left,
+            ),
             column: x,
             row: y,
-            modifiers: crossterm::event::KeyModifiers::NONE,
+            modifiers: reddttytui::tui::input::KeyModifiers::NONE,
+            clicks: 1,
         });
     }
     assert!(
@@ -689,7 +706,7 @@ async fn mouse_gallery_arrows_change_image() {
         .expect("multi-image gallery");
     let (tx, _rx) = unbounded_channel();
     let settings = settings();
-    let images = ImageManager::new(Picker::halfblocks(), &settings, tx.clone());
+    let images = ImageManager::new(ImageMode::HalfBlocks, &settings, tx.clone());
     let mut app = App::new(
         Arc::new(DemoProvider::new(&Settings::cache_dir())),
         settings,
@@ -711,11 +728,14 @@ async fn mouse_gallery_arrows_change_image() {
         .find(|area| area.target == reddttytui::app::hit::HitTarget::GalleryNext)
         .map(|area| area.rect)
         .expect("gallery next hitbox");
-    app.handle_mouse(crossterm::event::MouseEvent {
-        kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+    app.handle_mouse(reddttytui::tui::input::MouseEvent {
+        kind: reddttytui::tui::input::MouseEventKind::Down(
+            reddttytui::tui::input::MouseButton::Left,
+        ),
         column: rect.x + 1,
         row: rect.y + 1,
-        modifiers: crossterm::event::KeyModifiers::NONE,
+        modifiers: reddttytui::tui::input::KeyModifiers::NONE,
+        clicks: 1,
     });
     assert_eq!(app.current_gallery().unwrap().index, 1);
 }
@@ -730,7 +750,7 @@ async fn gallery_zoom_pan_and_thumbnail_strip_work() {
         .expect("multi-image gallery");
     let (tx, _rx) = unbounded_channel();
     let settings = settings();
-    let images = ImageManager::new(Picker::halfblocks(), &settings, tx.clone());
+    let images = ImageManager::new(ImageMode::HalfBlocks, &settings, tx.clone());
     let mut app = App::new(
         Arc::new(DemoProvider::new(&Settings::cache_dir())),
         settings,
@@ -755,26 +775,29 @@ async fn gallery_zoom_pan_and_thumbnail_strip_work() {
         .find(|area| area.target == reddttytui::app::hit::HitTarget::GalleryThumb(1))
         .map(|area| area.rect)
         .expect("thumbnail hitbox");
-    app.handle_mouse(crossterm::event::MouseEvent {
-        kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+    app.handle_mouse(reddttytui::tui::input::MouseEvent {
+        kind: reddttytui::tui::input::MouseEventKind::Down(
+            reddttytui::tui::input::MouseButton::Left,
+        ),
         column: thumb.x + 1,
         row: thumb.y + 1,
-        modifiers: crossterm::event::KeyModifiers::NONE,
+        modifiers: reddttytui::tui::input::KeyModifiers::NONE,
+        clicks: 1,
     });
     assert_eq!(app.current_gallery().unwrap().index, 1);
 
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char('+'),
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Char('+'),
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char('+'),
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Char('+'),
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     assert_eq!(app.current_gallery().unwrap().view.zoom, 200);
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Right,
-        crossterm::event::KeyModifiers::SHIFT,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Right,
+        reddttytui::tui::input::KeyModifiers::SHIFT,
     ));
     assert_eq!(app.current_gallery().unwrap().view.pan_x, 10);
     let terminal = draw(&mut app, 120, 40);
@@ -782,14 +805,14 @@ async fn gallery_zoom_pan_and_thumbnail_strip_work() {
     assert!(text.contains("Zoom 200%"), "{text}");
     assert!(text.contains("x+10"), "{text}");
 
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char('0'),
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Char('0'),
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     assert!(app.current_gallery().unwrap().view.is_base());
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::End,
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::End,
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     let last = app.current_gallery().unwrap().images.len() - 1;
     assert_eq!(app.current_gallery().unwrap().index, last);
@@ -800,14 +823,14 @@ async fn keyboard_goto_subreddit_opens_feed() {
     let (mut app, _provider, _posts) = app_with_posts(120, 36).await;
     app.open_goto_modal();
     for c in "r/rust".chars() {
-        app.handle_key(crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Char(c),
-            crossterm::event::KeyModifiers::NONE,
+        app.handle_key(reddttytui::tui::input::KeyEvent::new(
+            reddttytui::tui::input::KeyCode::Char(c),
+            reddttytui::tui::input::KeyModifiers::NONE,
         ));
     }
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Enter,
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     assert!(matches!(
         app.current(),
@@ -821,14 +844,14 @@ async fn keyboard_search_opens_search_feed() {
     let (mut app, _provider, _posts) = app_with_posts(120, 36).await;
     app.open_search_modal();
     for c in "terminal".chars() {
-        app.handle_key(crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Char(c),
-            crossterm::event::KeyModifiers::NONE,
+        app.handle_key(reddttytui::tui::input::KeyEvent::new(
+            reddttytui::tui::input::KeyCode::Char(c),
+            reddttytui::tui::input::KeyModifiers::NONE,
         ));
     }
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Enter,
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     assert!(matches!(
         app.current(),
@@ -840,13 +863,13 @@ async fn keyboard_search_opens_search_feed() {
 async fn top_range_switches_sort_to_top() {
     let (mut app, _provider, _posts) = app_with_posts(120, 36).await;
     app.open_range_modal();
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char('k'),
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Char('k'),
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Enter,
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     let feed = app.current_feed().unwrap();
     assert_eq!(feed.sort, FeedSort::Top);
@@ -858,14 +881,14 @@ async fn sort_modal_applies_selected_sort() {
     let (mut app, _provider, _posts) = app_with_posts(120, 36).await;
     app.open_sort_modal();
     for _ in 0..2 {
-        app.handle_key(crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Char('j'),
-            crossterm::event::KeyModifiers::NONE,
+        app.handle_key(reddttytui::tui::input::KeyEvent::new(
+            reddttytui::tui::input::KeyCode::Char('j'),
+            reddttytui::tui::input::KeyModifiers::NONE,
         ));
     }
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Enter,
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     assert_eq!(app.current_feed().unwrap().sort, FeedSort::New);
 }
@@ -873,9 +896,9 @@ async fn sort_modal_applies_selected_sort() {
 #[tokio::test]
 async fn q_marks_app_for_quit() {
     let (mut app, _provider, _posts) = app_with_posts(100, 30).await;
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char('q'),
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Char('q'),
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     assert!(app.should_quit);
 }
@@ -887,7 +910,7 @@ async fn config_default_sort_is_honoured() {
     settings.images.enabled = false;
     settings.general.default_sort = "new".into();
     let (tx, _rx) = unbounded_channel();
-    let images = ImageManager::new(Picker::halfblocks(), &settings, tx.clone());
+    let images = ImageManager::new(ImageMode::HalfBlocks, &settings, tx.clone());
     let app = App::new(
         provider,
         settings,
@@ -927,14 +950,14 @@ async fn status_bar_never_clips_quit_hint_at_common_widths() {
 
 #[tokio::test]
 async fn clipped_post_card_never_paints_over_bottom_border() {
-    use ratatui::layout::Rect;
     use reddttytui::models::PostContent;
+    use reddttytui::tui::Rect;
     use reddttytui::ui::theme::Theme;
     use reddttytui::ui::widgets::post_card;
 
     let (tx, _rx) = unbounded_channel();
     let settings = settings();
-    let mut images = ImageManager::new(Picker::halfblocks(), &settings, tx);
+    let mut images = ImageManager::new(ImageMode::HalfBlocks, &settings, tx);
     let post = Post {
         id: "clip".into(),
         subreddit: "rust".into(),
@@ -957,8 +980,7 @@ async fn clipped_post_card_never_paints_over_bottom_border() {
         thumbnail: None,
     };
     let area = Rect::new(0, 0, 60, 6);
-    let backend = TestBackend::new(60, 6);
-    let mut terminal = Terminal::new(backend).unwrap();
+    let mut terminal = TestTerminal::new(60, 6);
     terminal
         .draw(|frame| {
             post_card::render(
@@ -977,8 +999,10 @@ async fn clipped_post_card_never_paints_over_bottom_border() {
             );
         })
         .unwrap();
-    let buffer = terminal.backend().buffer();
-    let bottom: String = (0..60).map(|x| buffer[(x, 5)].symbol()).collect();
+    let buffer = terminal.buffer();
+    let bottom: String = (0..60)
+        .map(|x| buffer.cell((x, 5)).unwrap().symbol)
+        .collect();
     assert!(
         bottom.chars().all(|c| matches!(c, '─' | '╰' | '╯')),
         "clipped card bottom border was overwritten: {bottom:?}"
@@ -1133,9 +1157,9 @@ async fn notifications_remain_visible_over_modals() {
 #[tokio::test]
 async fn settings_modal_shows_change_config_and_theme() {
     let (mut app, _provider, _posts) = app_with_posts(100, 30).await;
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char('S'),
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Char('S'),
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     let terminal = draw(&mut app, 100, 30);
     let text = screen(&terminal);
@@ -1143,9 +1167,9 @@ async fn settings_modal_shows_change_config_and_theme() {
     assert!(text.contains("Change config"), "{text}");
     assert!(text.contains("Theme:"), "{text}");
 
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Enter,
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     let terminal = draw(&mut app, 100, 30);
     let text = screen(&terminal);
@@ -1195,9 +1219,9 @@ async fn bookmarks_and_read_markers_are_visible() {
     assert!(text.contains("★ saved"), "{text}");
     assert!(text.contains("● unread"), "{text}");
 
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char('B'),
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Char('B'),
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     let terminal = draw(&mut app, 100, 30);
     let text = screen(&terminal);
@@ -1225,9 +1249,9 @@ async fn wide_feed_right_panel_explains_common_keys() {
 #[tokio::test]
 async fn info_drawer_works_without_the_wide_right_panel() {
     let (mut app, _provider, _posts) = app_with_posts(100, 30).await;
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char('i'),
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Char('i'),
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     assert!(matches!(app.modal, Some(reddttytui::app::Modal::Info(_))));
     let terminal = draw(&mut app, 100, 30);
@@ -1272,19 +1296,19 @@ async fn post_detail_shows_community_sidebar_on_wide_layout() {
 async fn source_health_screen_shows_current_source_and_actions() {
     let (mut app, _provider, _posts) = app_with_posts(110, 34).await;
     for key in ['S', 'j', 'j', 'j', 'j', 'j'] {
-        app.handle_key(crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Char(key),
-            crossterm::event::KeyModifiers::NONE,
+        app.handle_key(reddttytui::tui::input::KeyEvent::new(
+            reddttytui::tui::input::KeyCode::Char(key),
+            reddttytui::tui::input::KeyModifiers::NONE,
         ));
     }
     // The Settings screen has six rows; five j presses reach Source health.
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char('k'),
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Char('k'),
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Enter,
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     assert!(matches!(app.modal, Some(reddttytui::app::Modal::Source(_))));
     let terminal = draw(&mut app, 110, 34);
@@ -1302,14 +1326,14 @@ async fn filters_screen_lists_local_rules() {
     app.library.filters.add_expression("keyword:ai").unwrap();
     app.library.filters.hide_read = true;
     for key in ['S', 'j', 'j', 'j', 'j', 'j'] {
-        app.handle_key(crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Char(key),
-            crossterm::event::KeyModifiers::NONE,
+        app.handle_key(reddttytui::tui::input::KeyEvent::new(
+            reddttytui::tui::input::KeyCode::Char(key),
+            reddttytui::tui::input::KeyModifiers::NONE,
         ));
     }
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Enter,
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     assert!(matches!(
         app.modal,
@@ -1326,9 +1350,9 @@ async fn filters_screen_lists_local_rules() {
 #[tokio::test]
 async fn command_palette_filters_commands_on_screen() {
     let (mut app, _provider, _posts) = app_with_posts(100, 30).await;
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char(':'),
-        crossterm::event::KeyModifiers::SHIFT,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Char(':'),
+        reddttytui::tui::input::KeyModifiers::SHIFT,
     ));
     let terminal = draw(&mut app, 100, 30);
     let text = screen(&terminal);
@@ -1337,9 +1361,9 @@ async fn command_palette_filters_commands_on_screen() {
     assert!(text.contains("Theme: Catppuccin Mocha"), "{text}");
 
     for c in "book".chars() {
-        app.handle_key(crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Char(c),
-            crossterm::event::KeyModifiers::NONE,
+        app.handle_key(reddttytui::tui::input::KeyEvent::new(
+            reddttytui::tui::input::KeyCode::Char(c),
+            reddttytui::tui::input::KeyModifiers::NONE,
         ));
     }
     let terminal = draw(&mut app, 100, 30);
@@ -1355,24 +1379,24 @@ async fn all_themes_render_without_losing_the_brand() {
         app.settings.general.theme = theme;
         let terminal = draw(&mut app, 100, 30);
         let text = screen(&terminal);
-        assert!(text.contains("REDDTTY"), "{theme:?}: {text}");
+        assert!(text.contains("REDDTTYTUI"), "{theme:?}: {text}");
     }
 }
 
 #[tokio::test]
 async fn theme_picker_lists_all_themes() {
     let (mut app, _provider, _posts) = app_with_posts(100, 30).await;
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char('S'),
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Char('S'),
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char('j'),
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Char('j'),
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Enter,
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     let terminal = draw(&mut app, 100, 30);
     let text = screen(&terminal);
@@ -1493,9 +1517,9 @@ async fn confirm_modal_exposes_yes_and_no_hitboxes() {
     let (mut app, _provider, _posts) = app_with_posts(100, 30).await;
     app.library.filters.subreddits.push("politics".into());
     app.open_filters();
-    app.handle_key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Char('C'),
-        crossterm::event::KeyModifiers::NONE,
+    app.handle_key(reddttytui::tui::input::KeyEvent::new(
+        reddttytui::tui::input::KeyCode::Char('C'),
+        reddttytui::tui::input::KeyModifiers::NONE,
     ));
     let terminal = draw(&mut app, 100, 30);
     let text = screen(&terminal);
@@ -1549,9 +1573,9 @@ async fn real_long_image_post_card_exceeds_a_short_viewport_and_scrolls() {
         "real card height {height} did not exceed viewport {viewport}"
     );
     for _ in 0..height {
-        app.handle_key(crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Char('J'),
-            crossterm::event::KeyModifiers::NONE,
+        app.handle_key(reddttytui::tui::input::KeyEvent::new(
+            reddttytui::tui::input::KeyCode::Char('J'),
+            reddttytui::tui::input::KeyModifiers::NONE,
         ));
     }
     let scrolled = app.current_feed().unwrap().offset;
@@ -1603,4 +1627,160 @@ async fn narrow_status_bar_still_keeps_quit_and_help() {
     let text = screen(&terminal);
     assert!(text.contains("q Quit"), "{text}");
     assert!(text.contains("? Help"), "{text}");
+}
+
+#[tokio::test]
+async fn right_click_opens_a_context_menu_with_post_actions() {
+    use reddttytui::tui::input::{MouseButton, MouseEvent, MouseEventKind};
+    let (mut app, _provider, _posts) = app_with_posts(120, 36).await;
+    draw(&mut app, 120, 36);
+    // Find a card on screen through the hit map, then right-click it.
+    let card = app
+        .hit_map
+        .iter()
+        .find(|area| matches!(area.target, reddttytui::app::hit::HitTarget::FeedPost(_)))
+        .map(|area| area.rect)
+        .expect("a feed card is clickable");
+    app.handle_mouse(MouseEvent::new(
+        MouseEventKind::Down(MouseButton::Right),
+        card.x + 4,
+        card.y + 2,
+    ));
+    assert!(app.context_menu.is_some(), "right-click opened no menu");
+    let terminal = draw(&mut app, 120, 36);
+    let text = screen(&terminal);
+    assert!(text.contains("Open in browser"), "{text}");
+    assert!(text.contains("Bookmark"), "{text}");
+}
+
+#[tokio::test]
+async fn status_bar_hints_are_clickable_keys() {
+    use reddttytui::tui::input::{MouseButton, MouseEvent, MouseEventKind};
+    let (mut app, _provider, _posts) = app_with_posts(140, 36).await;
+    draw(&mut app, 140, 36);
+    let sort = app
+        .hit_map
+        .iter()
+        .find(|area| {
+            matches!(&area.target, reddttytui::app::hit::HitTarget::Key(k)
+                if k.code == reddttytui::tui::input::KeyCode::Char('s'))
+        })
+        .map(|area| area.rect)
+        .expect("the s Sort hint is clickable");
+    app.handle_mouse(MouseEvent::new(
+        MouseEventKind::Down(MouseButton::Left),
+        sort.x,
+        sort.y,
+    ));
+    assert!(
+        matches!(app.modal, Some(reddttytui::app::modal::Modal::Sort(_))),
+        "clicking the hint did not open the sort menu"
+    );
+}
+
+fn temp_store() -> reddttytui::accounts::AccountStore {
+    let path = test_config_path().with_file_name("accounts.toml");
+    reddttytui::accounts::AccountStore::load(&path).expect("temp account store")
+}
+
+fn click(app: &mut App, target: impl Fn(&reddttytui::app::hit::HitTarget) -> bool) {
+    use reddttytui::tui::input::{MouseButton, MouseEvent, MouseEventKind};
+    let rect = app
+        .hit_map
+        .iter()
+        .filter(|area| target(&area.target))
+        .map(|area| area.rect)
+        .last()
+        .expect("target is on screen");
+    app.handle_mouse(MouseEvent::new(
+        MouseEventKind::Down(MouseButton::Left),
+        rect.x,
+        rect.y,
+    ));
+}
+
+#[tokio::test]
+async fn accounts_panel_adds_switches_and_removes_by_mouse() {
+    use reddttytui::app::hit::HitTarget;
+    let (mut app, _provider, _posts) = app_with_posts(120, 36).await;
+    app.accounts = Some(temp_store());
+    draw(&mut app, 120, 36);
+
+    // The top bar offers a "Log in" chip that opens the panel.
+    let text = screen(&draw(&mut app, 120, 36));
+    assert!(text.contains("Log in"), "{text}");
+    click(
+        &mut app,
+        |t| matches!(t, HitTarget::Key(k) if k.code == reddttytui::tui::input::KeyCode::Char('L')),
+    );
+    assert!(app.accounts_panel.is_some(), "the chip opened no panel");
+    let text = screen(&draw(&mut app, 120, 36));
+    assert!(text.contains("Add account"), "{text}");
+
+    // Add row -> chooser -> Demo.
+    click(&mut app, |t| matches!(t, HitTarget::PanelRow(0)));
+    let text = screen(&draw(&mut app, 120, 36));
+    assert!(
+        text.contains("Old Reddit session") && text.contains("Reddit OAuth"),
+        "{text}"
+    );
+    click(&mut app, |t| matches!(t, HitTarget::PanelRow(3)));
+    assert!(
+        app.accounts_panel.is_none(),
+        "adding demo should close the panel"
+    );
+    assert_eq!(app.accounts.as_ref().unwrap().active_id(), Some("demo"));
+    assert!(app.account_label.as_deref().unwrap_or("").contains("Demo"));
+    let text = screen(&draw(&mut app, 120, 36));
+    assert!(!text.contains("Log in"), "{text}");
+
+    // Remove it again from the panel.
+    app.open_accounts_panel();
+    draw(&mut app, 120, 36);
+    click(&mut app, |t| matches!(t, HitTarget::PanelRemove(0)));
+    assert!(app.accounts.as_ref().unwrap().list().is_empty());
+    assert!(app.account_label.is_none());
+}
+
+#[tokio::test]
+async fn session_cookie_step_masks_the_secret_and_reports_errors() {
+    use reddttytui::app::accounts_panel::{AccountsPanel, PanelMode};
+    let (mut app, _provider, _posts) = app_with_posts(120, 36).await;
+    app.accounts = Some(temp_store());
+    let mut panel = AccountsPanel::default();
+    panel.go(PanelMode::Cookie);
+    panel.paste("supersecretcookievalue123");
+    panel.error = Some("Reddit rejected the cookie".into());
+    app.accounts_panel = Some(panel);
+    let text = screen(&draw(&mut app, 120, 36));
+    assert!(
+        !text.contains("supersecretcookievalue123"),
+        "cookie shown in clear: {text}"
+    );
+    assert!(text.contains("supe"), "{text}");
+    assert!(text.contains("Reddit rejected the cookie"), "{text}");
+}
+
+#[tokio::test]
+async fn redlib_account_is_added_from_typed_url() {
+    use reddttytui::tui::input::{KeyCode, KeyEvent, KeyModifiers};
+    let (mut app, _provider, _posts) = app_with_posts(120, 36).await;
+    app.accounts = Some(temp_store());
+    app.handle_key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::SHIFT));
+    app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.handle_event(reddttytui::event::AppEvent::Paste(
+        "https://redlib.example".into(),
+    ));
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let store = app.accounts.as_ref().unwrap();
+    assert_eq!(
+        store.list().len(),
+        1,
+        "{:?}",
+        app.accounts_panel.as_ref().map(|p| &p.error)
+    );
+    assert!(store.active().unwrap().display().contains("Redlib"));
 }

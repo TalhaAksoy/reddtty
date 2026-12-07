@@ -1,3 +1,5 @@
+pub mod accounts_panel;
+pub mod context;
 pub mod feed;
 pub mod gallery;
 pub mod health;
@@ -13,10 +15,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{
+use crate::tui::Rect;
+use crate::tui::input::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
-use ratatui::layout::Rect;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::Settings;
@@ -135,6 +137,16 @@ pub struct App {
     pub hit_map: HitMap,
     pub force_clear: bool,
     pub last_click: Option<(Instant, HitTarget)>,
+    /// What the mouse is over, for hover highlights.
+    pub hover: Option<HitTarget>,
+    /// The open right-click menu, drawn above everything else.
+    pub context_menu: Option<context::ContextMenu>,
+    /// Saved accounts, shared with the CLI/MCP/API; loaded on first use.
+    pub accounts: Option<crate::accounts::AccountStore>,
+    /// The open Accounts panel.
+    pub accounts_panel: Option<accounts_panel::AccountsPanel>,
+    /// The active account, shown in the top bar ("u/name · Old Reddit").
+    pub account_label: Option<String>,
     pub revealed: HashSet<String>,
     pub next_view_id: u64,
     pub next_request_id: u64,
@@ -267,6 +279,11 @@ impl App {
             hit_map: HitMap::default(),
             force_clear: false,
             last_click: None,
+            hover: None,
+            context_menu: None,
+            accounts: None,
+            accounts_panel: None,
+            account_label: None,
             revealed: HashSet::new(),
             next_view_id: 2,
             next_request_id: 1,
@@ -578,6 +595,12 @@ impl App {
     /// the navigation stack is replaced with new view ids.
     pub fn reload_provider(&mut self) {
         let setup = crate::providers::build_provider(&self.settings, false);
+        self.reload_provider_with(setup);
+    }
+
+    /// Install an already-built provider (an account switch builds one for
+    /// the chosen account) and restart navigation on it.
+    pub fn reload_provider_with(&mut self, setup: crate::providers::ProviderSetup) {
         self.provider = setup.provider;
         self.demo = setup.demo;
         self.provider_label = self.provider.display_name();
@@ -3460,6 +3483,20 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return;
         }
+        if self.accounts_panel.is_some() {
+            self.accounts_key(key);
+            return;
+        }
+        if key.code == KeyCode::Char('L') && self.modal.is_none() {
+            self.open_accounts_panel();
+            return;
+        }
+        if self.context_menu.is_some() {
+            self.dirty = true;
+            if self.context_key(key) {
+                return;
+            }
+        }
         self.dirty = true;
 
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
@@ -4204,10 +4241,496 @@ impl App {
     // Mouse
     // ------------------------------------------------------------------
 
-    pub fn handle_mouse(&mut self, mouse: MouseEvent) {
+    // ------------------------------------------------------------------
+    // Accounts
+    // ------------------------------------------------------------------
+
+    /// The shared account store, loaded on first use.
+    pub fn account_store(&mut self) -> &mut crate::accounts::AccountStore {
+        if self.accounts.is_none() {
+            let store = crate::accounts::AccountStore::load_default().unwrap_or_else(|error| {
+                tracing::warn!(error = %error, "could not load accounts; starting empty");
+                crate::accounts::AccountStore::load(&crate::accounts::AccountStore::default_path())
+                    .unwrap_or_else(|_| {
+                        crate::accounts::AccountStore::load(
+                            &std::env::temp_dir().join("reddttytui-accounts.toml"),
+                        )
+                        .expect("an empty account store")
+                    })
+            });
+            self.accounts = Some(store);
+        }
+        self.accounts.as_mut().expect("store just loaded")
+    }
+
+    pub fn open_accounts_panel(&mut self) {
+        self.context_menu = None;
+        self.modal = None;
+        let active = self.account_store().active_id().map(str::to_string);
+        let index = active
+            .and_then(|id| self.account_store().list().iter().position(|a| a.id == id))
+            .unwrap_or(0);
+        self.accounts_panel = Some(accounts_panel::AccountsPanel {
+            selected: index,
+            ..Default::default()
+        });
+        self.dirty = true;
+    }
+
+    fn accounts_len(&mut self) -> usize {
+        self.account_store().list().len()
+    }
+
+    /// Keys while the Accounts panel is open. Always consumed.
+    fn accounts_key(&mut self, key: KeyEvent) {
+        let count = self.accounts_len();
+        let Some(panel) = &mut self.accounts_panel else {
+            return;
+        };
+        self.dirty = true;
+        if panel.takes_text() {
+            match key.code {
+                KeyCode::Esc => {
+                    let back = if matches!(panel.mode, accounts_panel::PanelMode::OAuthWaiting(_)) {
+                        accounts_panel::PanelMode::OAuthClient
+                    } else {
+                        accounts_panel::PanelMode::Add
+                    };
+                    panel.go(back);
+                }
+                KeyCode::Enter => self.submit_accounts_panel(),
+                KeyCode::Backspace => panel.backspace(),
+                KeyCode::Tab | KeyCode::BackTab
+                    if matches!(panel.mode, accounts_panel::PanelMode::OAuthClient) =>
+                {
+                    panel.on_secret = !panel.on_secret;
+                }
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    panel.field_mut().clear();
+                }
+                KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    panel.type_char(ch);
+                }
+                _ => {}
+            }
+            return;
+        }
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                if matches!(panel.mode, accounts_panel::PanelMode::Add) && count > 0 {
+                    panel.go(accounts_panel::PanelMode::List);
+                } else {
+                    self.accounts_panel = None;
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') => panel.move_by(-1, count),
+            KeyCode::Down | KeyCode::Char('j') => panel.move_by(1, count),
+            KeyCode::Char('a') | KeyCode::Char('+') => panel.go(accounts_panel::PanelMode::Add),
+            KeyCode::Char('d') | KeyCode::Delete
+                if matches!(panel.mode, accounts_panel::PanelMode::List) =>
+            {
+                let index = panel.selected;
+                self.remove_account_at(index);
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                let index = panel.selected;
+                self.activate_accounts_row(index);
+            }
+            _ => {}
+        }
+    }
+
+    /// Mouse while the panel is open. Returns true when consumed.
+    fn accounts_mouse(&mut self, mouse: &MouseEvent) -> bool {
+        if self.accounts_panel.is_none() {
+            return false;
+        }
+        let target = self.hit_map.hit_at(mouse.column, mouse.row).cloned();
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.dirty = true;
+                match target {
+                    Some(HitTarget::PanelRow(index)) => {
+                        if let Some(panel) = &mut self.accounts_panel {
+                            panel.selected = index;
+                        }
+                        self.activate_accounts_row(index);
+                    }
+                    Some(HitTarget::PanelRemove(index)) => self.remove_account_at(index),
+                    Some(HitTarget::Key(key)) => self.accounts_key(key),
+                    Some(HitTarget::ModalBody) => {}
+                    _ => self.accounts_panel = None,
+                }
+            }
+            MouseEventKind::Moved => {
+                if let (Some(HitTarget::PanelRow(index)), Some(panel)) =
+                    (&target, &mut self.accounts_panel)
+                    && panel.selected != *index
+                {
+                    panel.selected = *index;
+                    self.dirty = true;
+                }
+            }
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                let count = self.accounts_len();
+                if let Some(panel) = &mut self.accounts_panel {
+                    panel.move_by(
+                        if mouse.kind == MouseEventKind::ScrollDown {
+                            1
+                        } else {
+                            -1
+                        },
+                        count,
+                    );
+                }
+                self.dirty = true;
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn activate_accounts_row(&mut self, index: usize) {
+        let count = self.accounts_len();
+        let Some(panel) = &mut self.accounts_panel else {
+            return;
+        };
+        match panel.mode {
+            accounts_panel::PanelMode::List => {
+                if index >= count {
+                    panel.go(accounts_panel::PanelMode::Add);
+                    return;
+                }
+                let id = self.account_store().list()[index].id.clone();
+                self.switch_account(&id);
+            }
+            accounts_panel::PanelMode::Add => match index {
+                0 => panel.go(accounts_panel::PanelMode::Cookie),
+                1 => panel.go(accounts_panel::PanelMode::OAuthClient),
+                2 => panel.go(accounts_panel::PanelMode::Redlib),
+                _ => self.add_account(crate::accounts::Account::demo()),
+            },
+            _ => {}
+        }
+    }
+
+    /// Make `id` the active account and reload everything on it.
+    pub fn switch_account(&mut self, id: &str) {
+        let store = self.account_store();
+        if let Err(error) = store.set_active(id).and_then(|_| store.save()) {
+            self.notify(
+                NoticeKind::Error,
+                format!("Could not switch account: {error}"),
+            );
+            return;
+        }
+        self.accounts_panel = None;
+        self.install_active_account();
+    }
+
+    fn install_active_account(&mut self) {
+        let account = self.account_store().active().cloned();
+        self.account_label = account.as_ref().map(crate::accounts::Account::display);
+        let setup = crate::accounts::build_provider_for(account.as_ref(), &self.settings, false);
+        self.reload_provider_with(setup);
+        if let Some(label) = &self.account_label {
+            let label = label.clone();
+            self.notify(NoticeKind::Success, format!("Signed in as {label}."));
+        }
+    }
+
+    fn remove_account_at(&mut self, index: usize) {
+        let Some(account) = self.account_store().list().get(index).cloned() else {
+            return;
+        };
+        let was_active = self.account_store().active_id() == Some(account.id.as_str());
+        let store = self.account_store();
+        if let Err(error) = store.remove(&account.id).and_then(|_| store.save()) {
+            self.notify(
+                NoticeKind::Error,
+                format!("Could not remove account: {error}"),
+            );
+            return;
+        }
+        let left = self.accounts_len();
+        if let Some(panel) = &mut self.accounts_panel {
+            panel.selected = panel.selected.min(left);
+        }
+        self.notify(NoticeKind::Info, format!("Removed {}.", account.display()));
+        if was_active {
+            self.install_active_account();
+            self.accounts_panel = Some(accounts_panel::AccountsPanel::default());
+        }
+    }
+
+    fn add_account(&mut self, account: crate::accounts::Account) {
+        let id = account.id.clone();
+        self.account_store().upsert(account);
+        self.switch_account(&id);
+    }
+
+    /// Enter in a text step: start the login for what was typed.
+    fn submit_accounts_panel(&mut self) {
+        let Some(panel) = &mut self.accounts_panel else {
+            return;
+        };
+        if panel.busy {
+            return;
+        }
+        let input = panel.input.trim().to_string();
+        match panel.mode.clone() {
+            accounts_panel::PanelMode::Cookie => {
+                if input.is_empty() {
+                    panel.error = Some("Paste your reddit_session cookie first.".into());
+                    return;
+                }
+                panel.busy = true;
+                let settings = self.settings.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let result = crate::accounts::login::session_login(&input, &settings)
+                        .await
+                        .map_err(|e| format!("{e:#}"));
+                    let _ = tx.send(AppEvent::AccountLoggedIn { result });
+                });
+            }
+            accounts_panel::PanelMode::OAuthClient => {
+                if input.is_empty() {
+                    panel.error = Some("Enter your approved app's client id.".into());
+                    return;
+                }
+                let secret = panel.secret.trim().to_string();
+                let login = crate::accounts::login::oauth_begin(
+                    &input,
+                    (!secret.is_empty()).then_some(secret.as_str()),
+                    None,
+                );
+                let url = login.authorize_url.clone();
+                panel.go(accounts_panel::PanelMode::OAuthWaiting(Box::new(
+                    login.clone(),
+                )));
+                panel.busy = true;
+                if let Err(error) = crate::utils::browser::open_url(&url) {
+                    tracing::info!(error = %error, "could not open a browser; showing the URL");
+                }
+                let settings = self.settings.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let result = async {
+                        let code = crate::accounts::login::oauth_wait_localhost(
+                            &login,
+                            Duration::from_secs(300),
+                        )
+                        .await?;
+                        crate::accounts::login::oauth_finish(&login, &code, &settings).await
+                    }
+                    .await
+                    .map_err(|e| format!("{e:#}"));
+                    let _ = tx.send(AppEvent::AccountLoggedIn { result });
+                });
+            }
+            accounts_panel::PanelMode::OAuthWaiting(login) => {
+                // Over SSH the browser cannot reach our localhost: the user
+                // pastes the URL it landed on (or just the code).
+                if input.is_empty() {
+                    return;
+                }
+                let settings = self.settings.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let result = crate::accounts::login::oauth_finish(&login, &input, &settings)
+                        .await
+                        .map_err(|e| format!("{e:#}"));
+                    let _ = tx.send(AppEvent::AccountLoggedIn { result });
+                });
+            }
+            accounts_panel::PanelMode::Redlib => match crate::accounts::Account::redlib(&input) {
+                Ok(account) => self.add_account(account),
+                Err(error) => panel.error = Some(format!("{error:#}")),
+            },
+            _ => {}
+        }
+    }
+
+    fn on_account_logged_in(&mut self, result: Result<crate::accounts::Account, String>) {
+        match result {
+            Ok(account) => {
+                self.add_account(account);
+            }
+            Err(error) => {
+                let message = crate::utils::text::sanitize(&error);
+                match &mut self.accounts_panel {
+                    Some(panel) => {
+                        panel.busy = false;
+                        panel.error = Some(message);
+                    }
+                    None => self.notify(NoticeKind::Error, format!("Login failed: {message}")),
+                }
+            }
+        }
+        self.dirty = true;
+    }
+
+    // ------------------------------------------------------------------
+    // Right-click menu
+    // ------------------------------------------------------------------
+
+    /// Keys while the context menu is open. Returns true when the key was
+    /// used by the menu; any other key closes it and is handled normally.
+    fn context_key(&mut self, key: KeyEvent) -> bool {
+        let Some(menu) = &mut self.context_menu else {
+            return false;
+        };
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => menu.move_by(-1),
+            KeyCode::Down | KeyCode::Char('j') => menu.move_by(1),
+            KeyCode::Esc | KeyCode::Char('q') => self.context_menu = None,
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                let chosen = menu.chosen();
+                self.context_menu = None;
+                if let Some(key) = chosen {
+                    self.handle_key(key);
+                }
+            }
+            _ => {
+                self.context_menu = None;
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Mouse while the context menu is open. Returns true when consumed.
+    fn context_mouse(&mut self, mouse: &MouseEvent) -> bool {
+        if self.context_menu.is_none() {
+            return false;
+        }
+        let target = self.hit_map.hit_at(mouse.column, mouse.row).cloned();
         match mouse.kind {
             MouseEventKind::Moved => {
-                self.dirty = false;
+                if let (Some(HitTarget::ContextItem(index)), Some(menu)) =
+                    (&target, &mut self.context_menu)
+                    && menu.selected != *index
+                {
+                    menu.selected = *index;
+                    self.dirty = true;
+                }
+                true
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.dirty = true;
+                let chosen = match target {
+                    Some(HitTarget::ContextItem(index)) => self
+                        .context_menu
+                        .as_ref()
+                        .and_then(|menu| menu.items.get(index))
+                        .map(|item| item.key),
+                    _ => None,
+                };
+                self.context_menu = None;
+                if let Some(key) = chosen {
+                    self.handle_key(key);
+                }
+                true
+            }
+            MouseEventKind::Down(MouseButton::Right) => {
+                // A second right-click reopens the menu where it happened.
+                self.context_menu = None;
+                self.dirty = true;
+                false
+            }
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                if let Some(menu) = &mut self.context_menu {
+                    menu.move_by(if mouse.kind == MouseEventKind::ScrollDown {
+                        1
+                    } else {
+                        -1
+                    });
+                }
+                self.dirty = true;
+                true
+            }
+            _ => true,
+        }
+    }
+
+    /// Right-click: select what is under the pointer, then offer its actions.
+    fn open_context_menu(&mut self, x: u16, y: u16) {
+        let target = self.hit_map.hit_at(x, y).cloned();
+        self.dirty = true;
+        let menu = match target {
+            Some(HitTarget::FeedPost(index)) => {
+                let vp = self.current_feed().map(|f| f.last_viewport).unwrap_or(1);
+                if let Some(feed) = self.current_feed_mut() {
+                    feed.selected = index.min(feed.posts.len().saturating_sub(1));
+                    feed.ensure_selected_visible(vp);
+                }
+                self.focus = Focus::Feed;
+                let post = self
+                    .current_feed()
+                    .and_then(|feed| feed.posts.get(feed.selected))
+                    .cloned();
+                match post {
+                    Some(post) => context::ContextMenu::for_post(
+                        x,
+                        y,
+                        &format!("r/{}", post.subreddit),
+                        post.preview_image().is_some(),
+                        self.library.is_bookmarked(&post.id),
+                        self.library.is_post_read(&post.id),
+                    ),
+                    None => context::ContextMenu::general(x, y),
+                }
+            }
+            Some(HitTarget::CommentRow(index)) => {
+                let vp = self
+                    .current_post()
+                    .map(|p| p.last_comments_viewport)
+                    .unwrap_or(1);
+                if let Some(post) = self.current_post_mut() {
+                    post.click_comment(index, vp);
+                }
+                self.focus = Focus::Comments;
+                context::ContextMenu::for_comment(x, y, "comment")
+            }
+            _ => context::ContextMenu::general(x, y),
+        };
+        self.context_menu = Some(menu);
+    }
+
+    /// Middle-click on a post opens it in the browser, like a link.
+    fn middle_click(&mut self, x: u16, y: u16) {
+        if let Some(HitTarget::FeedPost(index)) = self.hit_map.hit_at(x, y).cloned() {
+            if let Some(feed) = self.current_feed_mut() {
+                feed.selected = index.min(feed.posts.len().saturating_sub(1));
+            }
+            self.focus = Focus::Feed;
+            self.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+        }
+    }
+
+    pub fn handle_mouse(&mut self, mouse: MouseEvent) {
+        if self.accounts_mouse(&mouse) {
+            return;
+        }
+        if self.context_mouse(&mouse) {
+            return;
+        }
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Right) if self.modal.is_none() => {
+                self.open_context_menu(mouse.column, mouse.row);
+            }
+            MouseEventKind::Down(MouseButton::Middle) if self.modal.is_none() => {
+                self.middle_click(mouse.column, mouse.row);
+            }
+            MouseEventKind::Moved => {
+                let target = self.hit_map.hit_at(mouse.column, mouse.row).cloned();
+                let target =
+                    target.filter(|t| !matches!(t, HitTarget::Pane(_) | HitTarget::ModalBody));
+                if target != self.hover {
+                    self.hover = target;
+                    self.dirty = true;
+                }
             }
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
                 let direction: i32 = if matches!(mouse.kind, MouseEventKind::ScrollDown) {
@@ -4248,13 +4771,13 @@ impl App {
                         }))
                     );
                     if scrollable && !searching_bookmarks {
-                        self.handle_modal_key(crossterm::event::KeyEvent::new(
+                        self.handle_modal_key(crate::tui::input::KeyEvent::new(
                             if direction > 0 {
-                                crossterm::event::KeyCode::Char('j')
+                                crate::tui::input::KeyCode::Char('j')
                             } else {
-                                crossterm::event::KeyCode::Char('k')
+                                crate::tui::input::KeyCode::Char('k')
                             },
-                            crossterm::event::KeyModifiers::NONE,
+                            crate::tui::input::KeyModifiers::NONE,
                         ));
                         self.dirty = true;
                     }
@@ -4266,6 +4789,15 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.dirty = true;
                 let target = self.hit_map.hit_at(mouse.column, mouse.row).cloned();
+                if let Some(HitTarget::Key(key)) = target {
+                    self.handle_key(key);
+                    return;
+                }
+                if let Some(HitTarget::Command(command)) = target {
+                    self.modal = None;
+                    self.execute_command(command);
+                    return;
+                }
                 if self.modal.is_some() {
                     self.handle_modal_click(target);
                     return;
@@ -4542,8 +5074,14 @@ impl App {
             AppEvent::Key(key) => self.handle_key(key),
             AppEvent::Mouse(mouse) => self.handle_mouse(mouse),
             AppEvent::Resize(width, height) => self.set_size(width, height),
+            AppEvent::AccountLoggedIn { result } => self.on_account_logged_in(result),
             AppEvent::Paste(text) => {
-                if let Some(Modal::Text(modal)) = &mut self.modal {
+                if let Some(panel) = &mut self.accounts_panel
+                    && panel.takes_text()
+                {
+                    panel.paste(&text);
+                    self.dirty = true;
+                } else if let Some(Modal::Text(modal)) = &mut self.modal {
                     modal.paste(&text);
                 }
             }

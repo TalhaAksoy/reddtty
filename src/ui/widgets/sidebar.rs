@@ -1,8 +1,8 @@
-use ratatui::Frame;
-use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use crate::tui::Frame;
+use crate::tui::Rect;
+use crate::tui::{Block, Borders, Paragraph};
+use crate::tui::{Line, Span};
+use crate::tui::{Modifier, Style};
 
 use crate::app::Focus;
 use crate::app::hit::{HitMap, HitTarget, Pane};
@@ -101,7 +101,10 @@ pub fn render(
             break;
         }
         if item.section {
-            let text = ellipsize(&item.text, max_width as usize);
+            let text = ellipsize(
+                &crate::ui::icons::with(Some(crate::ui::icons::section(&item.text)), &item.text),
+                max_width as usize,
+            );
             frame.render_widget(
                 Paragraph::new(text).style(
                     Style::default()
@@ -141,7 +144,7 @@ pub fn render(
         let label = if entry.favorite {
             format!("★ {}", entry.label)
         } else {
-            entry.label.clone()
+            crate::ui::icons::with(crate::ui::icons::feed(&entry.spec), &entry.label)
         };
         let label = ellipsize(&label, max_width.saturating_sub(1) as usize);
         let fg = if selected {

@@ -1,13 +1,15 @@
+pub mod accounts_panel;
 pub mod comment_tree;
+pub mod context_menu;
 pub mod post_card;
 pub mod sidebar;
 pub mod sort_tabs;
 pub mod status_bar;
 pub mod top_bar;
 
-use ratatui::Frame;
-use ratatui::layout::{Position, Rect};
-use ratatui::style::Style;
+use crate::tui::Frame;
+use crate::tui::Style;
+use crate::tui::{Position, Rect};
 
 use crate::ui::theme::Theme;
 
@@ -19,7 +21,7 @@ pub fn draw_scrollbar(
     total: u32,
     viewport: u16,
     theme: &Theme,
-    background: ratatui::style::Color,
+    background: crate::tui::Color,
 ) {
     if rect.height == 0 || rect.width == 0 || total == 0 {
         return;
@@ -36,7 +38,7 @@ pub fn draw_scrollbar(
     };
     let buf = frame.buffer_mut();
     for row in 0..track {
-        if let Some(cell) = buf.cell_mut(Position::new(rect.x, rect.y + row as u16)) {
+        if let Some(mut cell) = buf.cell_mut(Position::new(rect.x, rect.y + row as u16)) {
             if row >= thumb_start && row < thumb_start + thumb {
                 cell.set_symbol("┃")
                     .set_fg(theme.scroll_thumb)
@@ -56,7 +58,7 @@ pub fn draw_focus_rail(
     rect: Rect,
     active: bool,
     theme: &Theme,
-    background: ratatui::style::Color,
+    background: crate::tui::Color,
 ) {
     if rect.height == 0 || rect.width == 0 {
         return;
@@ -64,7 +66,7 @@ pub fn draw_focus_rail(
     let buf = frame.buffer_mut();
     let x = rect.x;
     for y in rect.y..rect.y.saturating_add(rect.height) {
-        if let Some(cell) = buf.cell_mut(Position::new(x, y)) {
+        if let Some(mut cell) = buf.cell_mut(Position::new(x, y)) {
             if active {
                 cell.set_symbol("▌").set_fg(theme.accent).set_bg(background);
             } else {
@@ -81,8 +83,7 @@ pub fn draw_rule(frame: &mut Frame, area: Rect, theme: &Theme) {
     }
     let text = "─".repeat(area.width as usize);
     frame.render_widget(
-        ratatui::widgets::Paragraph::new(text)
-            .style(Style::default().fg(theme.border).bg(theme.bg)),
+        crate::tui::Paragraph::new(text).style(Style::default().fg(theme.border).bg(theme.bg)),
         area,
     );
 }

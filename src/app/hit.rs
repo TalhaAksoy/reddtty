@@ -1,4 +1,5 @@
-use ratatui::layout::Rect;
+use crate::tui::Rect;
+use crate::tui::input::KeyEvent;
 
 use crate::models::{FeedSort, FeedSpec};
 
@@ -34,6 +35,16 @@ pub enum HitTarget {
     RetryMore,
     ConfirmYes,
     ConfirmNo,
+    /// A clickable hint or button that acts exactly like pressing its key.
+    Key(KeyEvent),
+    /// One row of the right-click menu.
+    ContextItem(usize),
+    /// A button that runs a command-palette command.
+    Command(crate::app::modal::CommandId),
+    /// A row of the Accounts panel (account, add row, or add choice).
+    PanelRow(usize),
+    /// The remove button on an account row.
+    PanelRemove(usize),
 }
 
 #[derive(Clone, Debug)]
