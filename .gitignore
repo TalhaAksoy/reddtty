@@ -15,3 +15,6 @@ reddtty.toml
 # Python bytecode from local verification scripts
 __pycache__/
 *.pyc
+
+# /brag launch-video output (local only)
+brag-output-*/
