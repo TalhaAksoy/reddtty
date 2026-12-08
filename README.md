@@ -32,8 +32,16 @@ Press `?` inside the app for all keys, or see [`docs/KEYBINDINGS.md`](docs/KEYBI
 
 ## Install
 
-**Prebuilt binary** (Linux x86_64, macOS ARM64) from
+**Prebuilt binary** from
 [Releases](https://github.com/TalhaAksoy/reddtty/releases/latest):
+
+| Platform | File |
+|---|---|
+| Linux x86_64 (glibc) | `reddtty-linux-x86_64.tar.gz` |
+| Linux x86_64 (static, any distro) | `reddtty-linux-x86_64-musl.tar.gz` |
+| Linux ARM64 | `reddtty-linux-aarch64.tar.gz` |
+| macOS Apple Silicon | `reddtty-darwin-arm64.tar.gz` |
+| macOS Intel | `reddtty-darwin-x86_64.tar.gz` |
 
 ```bash
 tar -xzf reddtty-linux-x86_64.tar.gz
