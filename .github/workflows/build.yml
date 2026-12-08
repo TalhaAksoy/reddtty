@@ -107,12 +107,13 @@ jobs:
           ASSET="${ASSET_NAME}.tar.gz"
           BIN="target/${TARGET}/release/reddtty"
           file "$BIN" || true
-          mkdir -p dist
-          cp "$BIN" dist/
-          cp README.md LICENSE dist/
-          cp -R configs dist/
-          cp -R docs dist/
-          tar -czf "$ASSET" -C dist .
+          PKG="dist/${ASSET_NAME}"
+          mkdir -p "$PKG/docs"
+          cp "$BIN" "$PKG/"
+          cp README.md LICENSE "$PKG/"
+          cp docs/KEYBINDINGS.md docs/API_ACCESS.md "$PKG/docs/"
+          tar -czf "$ASSET" -C dist "$ASSET_NAME"
+          tar -tzvf "$ASSET"
           if command -v sha256sum >/dev/null 2>&1; then
             sha256sum "$ASSET" > "$ASSET.sha256"
           else
@@ -164,12 +165,15 @@ jobs:
           | macOS Apple Silicon (M1+) | `reddtty-darwin-arm64.tar.gz` |
           | macOS Intel | `reddtty-darwin-x86_64.tar.gz` |
 
-          Each archive has a matching `.sha256` checksum.
+          Each archive unpacks into a `reddtty-<platform>/` folder with the `reddtty` binary,
+          `README.md`, `LICENSE` and `docs/` (key bindings, source setup), and has a matching
+          `.sha256` checksum.
 
           ### Install
 
           ```bash
           tar -xzf reddtty-<platform>.tar.gz
+          cd reddtty-<platform>
           sudo install -m 0755 reddtty /usr/local/bin/reddtty
           reddtty --demo
           ```

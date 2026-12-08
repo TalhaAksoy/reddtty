@@ -45,6 +45,7 @@ Press `?` inside the app for all keys, or see [`docs/KEYBINDINGS.md`](docs/KEYBI
 
 ```bash
 tar -xzf reddtty-linux-x86_64.tar.gz
+cd reddtty-linux-x86_64
 sudo install -m 0755 reddtty /usr/local/bin/reddtty
 ```
 

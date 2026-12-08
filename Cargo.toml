@@ -1,6 +1,6 @@
 [package]
 name = "reddtty"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "A modern, image-capable Reddit reader for the terminal"
 license = "MIT"
@@ -34,3 +34,6 @@ lru = "0.19.1"
 dirs = "6.0.0"
 url = "2.5.7"
 scraper = "0.29.0"
+
+[profile.release]
+strip = true
